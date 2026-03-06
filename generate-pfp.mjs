@@ -1,6 +1,9 @@
 import "dotenv/config";
-import { ethers } from "ethers";
-import { wrapFetch } from "@x402/fetch";
+import { createWalletClient, createPublicClient, http } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { base } from "viem/chains";
+import { wrapFetchWithPayment } from "@x402/fetch";
+import { toClientEvmSigner } from "@x402/evm";
 import { writeFileSync, mkdirSync } from "fs";
 
 const PFP_URL = "https://leftclaw-services-nextjs.vercel.app/api/pfp";
@@ -14,15 +17,29 @@ if (!pk) {
 
 const prompt = process.argv[2] || "wearing a cowboy hat";
 
-const provider = new ethers.JsonRpcProvider(RPC);
-const wallet = new ethers.Wallet(pk, provider);
+const account = privateKeyToAccount(pk);
+const walletClient = createWalletClient({
+  account,
+  chain: base,
+  transport: http(RPC),
+});
+const publicClient = createPublicClient({
+  chain: base,
+  transport: http(RPC),
+});
 
 console.log(`🦞 LeftClaw PFP Generator`);
-console.log(`Wallet:  ${wallet.address}`);
+console.log(`Wallet:  ${account.address}`);
 console.log(`Prompt:  "${prompt}"`);
 console.log(`Price:   $0.50 USDC\n`);
 
-const fetchWithPayment = wrapFetch(wallet, RPC);
+const { x402Client } = await import("@x402/core/client");
+const { ExactEvmScheme } = await import("@x402/evm");
+const evmSigner = toClientEvmSigner({ ...walletClient, address: account.address }, publicClient);
+const exactScheme = new ExactEvmScheme(evmSigner);
+const client = new x402Client();
+client.register("eip155:8453", exactScheme);
+const fetchWithPayment = wrapFetchWithPayment(globalThis.fetch, client);
 
 console.log("Sending request with x402 payment...");
 const res = await fetchWithPayment(PFP_URL, {
@@ -44,7 +61,6 @@ if (!data.image) {
   process.exit(1);
 }
 
-// data.image is a base64 data URI: "data:image/png;base64,..."
 const base64 = data.image.replace(/^data:image\/\w+;base64,/, "");
 const buf = Buffer.from(base64, "base64");
 
